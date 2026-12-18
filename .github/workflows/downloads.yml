@@ -1,0 +1,45 @@
+name: Publish Quick Reply downloads
+on:
+  push:
+    branches: ['publish-v*']
+  workflow_dispatch:
+    inputs:
+      branch:
+        required: true
+        type: string
+permissions:
+  contents: write
+concurrency:
+  group: releases
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.repository == 'bobby880702-lab/QuickReply-Releases'
+    runs-on: ubuntu-latest
+    env:
+      BRANCH: ${{ inputs.branch || github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Check version
+        run: |
+          [[ "$BRANCH" =~ ^publish-v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BRANCH }}
+          persist-credentials: false
+      - name: Publish only the executable and offline guide
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="${BRANCH#publish-}"
+          test "$(git ls-files | wc -l)" -eq 4
+          for file in QuickReply.exe QuickReply-Guide.html; do
+            test -s "$file" && test ! -L "$file" || exit 1
+          done
+          test "$(head -c2 QuickReply.exe)" = MZ
+          grep -qF "$tag" QuickReply-Guide.html
+          latest=$(gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName // ""')
+          if [[ -n "$latest" && "$(printf '%s\n' "$tag" "$latest" | sort -V | tail -1)" != "$tag" ]]; then exit 1; fi
+          gh release create "$tag" QuickReply.exe QuickReply-Guide.html --target main --latest --title "Quick Reply $tag" --notes "Windows 10/11 x64 · Download QuickReply.exe and keep its filename for automatic updates. QuickReply-Guide.html is the offline guide."
+          gh api -X DELETE "repos/$GH_REPO/git/refs/heads/$BRANCH"
